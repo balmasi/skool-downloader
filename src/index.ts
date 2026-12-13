@@ -7,6 +7,8 @@ import { LinkArchiver, renderLinkItems, type LinkInput, type LinkRecord } from '
 import fs from 'fs-extra';
 import path from 'path';
 import pLimit from 'p-limit';
+import { sanitizeName, assertInside } from './safe-name.js';
+import { escapeHtml, CSP_META } from './html.js';
 
 const DEFAULT_CONCURRENCY = 8;
 const MAX_CONCURRENCY = 16;
@@ -167,10 +169,6 @@ function getUrlExtension(url: string) {
     return '.jpg';
 }
 
-function sanitizeName(value: string) {
-    return value.replace(/[/\\?%*:|"<>]/g, '-');
-}
-
 function resolveTargetLessonId(
     url: string,
     mode: DownloadMode,
@@ -294,12 +292,12 @@ export async function downloadCourse(options: DownloadOptions): Promise<Download
         const sanitizedGroupName = sanitizeName(groupName);
         const sanitizedCourseName = sanitizeName(options.courseDirName ?? courseName);
 
-        const defaultOutputDir = path.join(
-            process.cwd(),
-            'downloads',
+        const downloadsRoot = path.join(process.cwd(), 'downloads');
+        const defaultOutputDir = assertInside(downloadsRoot, path.join(
+            downloadsRoot,
             sanitizedGroupName,
             sanitizedCourseName
-        );
+        ));
 
         const outputOverride =
             options.outputDir && options.outputDir !== 'undefined'
@@ -470,19 +468,19 @@ export async function downloadCourse(options: DownloadOptions): Promise<Download
                                     try {
                                         updateStatus('Downloading resources...');
                                         const safeFileName = sanitizeName(res.file_name || res.title);
-                                        const resPath = path.join(resourcesDir, safeFileName);
+                                        const resPath = assertInside(resourcesDir, path.join(resourcesDir, safeFileName));
 
                                         if (fs.existsSync(resPath)) {
                                             const stats = fs.statSync(resPath);
                                             if (stats.size > 0) {
                                                 logger.info(`    ⏭️  Resource already exists, skipping: ${res.title}`);
-                                                return `<li><a href="resources/${encodeURIComponent(safeFileName)}" target="_blank">${res.title}</a></li>`;
+                                                return `<li><a href="resources/${encodeURIComponent(safeFileName)}" target="_blank">${escapeHtml(res.title)}</a></li>`;
                                             }
                                         }
 
                                         logger.info(`    ⬇️  Downloading resource: ${res.title}`);
                                         await downloader.downloadAsset(res.downloadUrl, resPath);
-                                        return `<li><a href="resources/${encodeURIComponent(safeFileName)}" target="_blank">${res.title}</a></li>`;
+                                        return `<li><a href="resources/${encodeURIComponent(safeFileName)}" target="_blank">${escapeHtml(res.title)}</a></li>`;
                                     } catch (err) {
                                         logger.warn(`    ⚠️  Failed to download resource ${res.title}: ${String(err)}`);
                                         return null;
@@ -513,15 +511,16 @@ export async function downloadCourse(options: DownloadOptions): Promise<Download
                             const courseLink = isRootLesson ? '../index.html' : '../../index.html';
                             const moduleBreadcrumb = isRootLesson
                                 ? ''
-                                : `<span>/</span><span>${module.title}</span>`;
+                                : `<span>/</span><span>${escapeHtml(module.title)}</span>`;
 
                             const htmlContent = `
                             <!DOCTYPE html>
                             <html>
                             <head>
                                 <meta charset="UTF-8">
+                                ${CSP_META}
                                 <meta name="viewport" content="width=device-width, initial-scale=1">
-                                <title>${lessonData.title}</title>
+                                <title>${escapeHtml(lessonData.title)}</title>
                                 <style>
                                     :root {
                                         --bg: #f6f3ee;
@@ -607,15 +606,15 @@ export async function downloadCourse(options: DownloadOptions): Promise<Download
                             <body>
                                 <div class="page">
                                     <div class="breadcrumb">
-                                        <a href="${groupLink}">${groupName}</a>
+                                        <a href="${groupLink}">${escapeHtml(groupName)}</a>
                                         <span>/</span>
-                                        <a href="${courseLink}">${courseName}</a>
+                                        <a href="${courseLink}">${escapeHtml(courseName)}</a>
                                         ${moduleBreadcrumb}
                                         <span>/</span>
-                                        <span>${lessonData.title}</span>
+                                        <span>${escapeHtml(lessonData.title)}</span>
                                     </div>
                                     <div class="container">
-                                        <h1>${lessonData.title}</h1>
+                                        <h1>${escapeHtml(lessonData.title)}</h1>
                                         ${hasVideo ? '<video controls src="video.mp4"></video>' : ''}
                                         <div class="content">
                                             ${localizedHtml}

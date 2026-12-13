@@ -2,6 +2,7 @@ import { chromium, type Browser, type BrowserContext } from 'playwright';
 import fs from 'fs-extra';
 import { createConsoleLogger, type Logger } from './logger.js';
 import { STORAGE_STATE_PATH } from './auth.js';
+import { escapeHtml, safeHref } from './html.js';
 
 export interface Resource {
     title: string;
@@ -73,10 +74,6 @@ function resolveClassroomRootUrl(inputUrl: string) {
     urlObj.search = '';
     urlObj.hash = '';
     return urlObj.toString();
-}
-
-function escapeHtml(value: string) {
-    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 export class Scraper {
@@ -578,21 +575,22 @@ export class Scraper {
                 return `<ul>${this.parseTipTap(node.content)}</ul>`;
             }
             if (node.type === 'orderedList') {
-                const start = node.attrs?.start && node.attrs.start !== 1 ? ` start="${node.attrs.start}"` : '';
+                const startValue = Number(node.attrs?.start) | 0;
+                const start = startValue && startValue !== 1 ? ` start="${startValue}"` : '';
                 return `<ol${start}>${this.parseTipTap(node.content)}</ol>`;
             }
             if (node.type === 'listItem') {
                 return `<li>${this.parseTipTap(node.content)}</li>`;
             }
             if (node.type === 'heading') {
-                const level = node.attrs?.level || 2;
+                const level = Math.min(6, Math.max(1, Number(node.attrs?.level || 2) | 0));
                 return `<h${level}>${this.parseTipTapContent(node.content)}</h${level}>`;
             }
             if (node.type === 'image' || node.type === 'image-block' || (node.attrs && node.attrs.src)) {
                  const src = node.attrs.src || node.attrs.url || node.attrs.originalSrc;
                  const alt = node.attrs.alt || '';
                  if (src) {
-                    return `<img src="${src}" alt="${alt}" />`;
+                    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />`;
                  }
             }
             if (node.type === 'blockquote') {
@@ -620,7 +618,7 @@ export class Scraper {
                         if (mark.type === 'underline') text = `<u>${text}</u>`;
                         if (mark.type === 'strike') text = `<s>${text}</s>`;
                         if (mark.type === 'code') text = `<code>${text}</code>`;
-                        if (mark.type === 'link') text = `<a href="${escapeHtml(mark.attrs.href)}" target="_blank" rel="noopener">${text}</a>`;
+                        if (mark.type === 'link') text = `<a href="${escapeHtml(safeHref(mark.attrs.href))}" target="_blank" rel="noopener">${text}</a>`;
                     });
                 }
                 return text;

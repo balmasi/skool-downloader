@@ -10,6 +10,7 @@ import { updateYtDlp, rollbackYtDlp, getYtDlpPaths } from './downloader.js';
 import { regenerateGroupIndex } from './regenerate-group-index.js';
 import { Scraper, type CourseLibraryResult, type CourseListItem } from './scraper.js';
 import type { Logger } from './logger.js';
+import { sanitizeName, assertInside } from './safe-name.js';
 
 type CliArgs = {
     command?: 'login' | 'download' | 'regenerate-index' | 'update' | 'help';
@@ -125,10 +126,6 @@ function formatExpiry(expiresAt?: Date) {
     return expiresAt.toLocaleString();
 }
 
-function sanitizeName(value: string) {
-    return value.replace(/[/\\?%*:|"<>]/g, '-');
-}
-
 function isClassroomRootUrl(value: string) {
     try {
         const url = new URL(value);
@@ -233,7 +230,7 @@ function filterAccessibleCourses(courses: CourseListItem[]) {
 }
 
 function resolveCourseOutputDir(outputRoot: string, groupName: string, courseName: string) {
-    return path.join(outputRoot, sanitizeName(groupName), sanitizeName(courseName));
+    return assertInside(outputRoot, path.join(outputRoot, sanitizeName(groupName), sanitizeName(courseName)));
 }
 
 /**

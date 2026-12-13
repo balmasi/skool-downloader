@@ -8,7 +8,15 @@ export const STORAGE_STATE_PATH = path.join(AUTH_DIR, 'storage_state.json');
 export const COOKIES_TXT_PATH = path.join(AUTH_DIR, 'cookies.txt');
 
 export async function ensureAuthDir() {
-    await fs.ensureDir(AUTH_DIR);
+    await fs.ensureDir(AUTH_DIR, 0o700);
+    if (process.platform !== 'win32') {
+        await fs.chmod(AUTH_DIR, 0o700).catch(() => {});
+    }
+}
+
+async function restrictFile(filePath: string) {
+    if (process.platform === 'win32') return;
+    await fs.chmod(filePath, 0o600).catch(() => {});
 }
 
 export type AuthStatus = {
@@ -67,6 +75,7 @@ export async function login() {
 
     console.log('Login detected. Saving session state...');
     await context.storageState({ path: STORAGE_STATE_PATH });
+    await restrictFile(STORAGE_STATE_PATH);
 
     await saveCookiesAsNetscape(context);
 
@@ -94,7 +103,8 @@ async function saveCookiesAsNetscape(context: BrowserContext) {
         netscapeContent += `${domain}\t${flag}\t${path}\t${secure}\t${expiration}\t${name}\t${value}\n`;
     }
 
-    await fs.writeFile(COOKIES_TXT_PATH, netscapeContent);
+    await fs.writeFile(COOKIES_TXT_PATH, netscapeContent, { mode: 0o600 });
+    await restrictFile(COOKIES_TXT_PATH);
 }
 
 
