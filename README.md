@@ -178,3 +178,14 @@ This tool is for **personal backup and offline viewing purposes only**. Please r
 ## 📄 License
 
 This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** license. See `LICENSE` for the full legal code.
+
+## Security hardening (2026-12)
+
+- yt-dlp is called with all options first and the video URL after a `--` separator, only for http(s) or `wistia:` URLs, so a remote value can no longer be parsed as an option. `--no-check-certificates` was removed.
+- The yt-dlp binary is only downloaded from `github.com` or `*.githubusercontent.com` over https, and is checked against the release's `SHA2-256SUMS` before it is run.
+- Course, module, lesson and resource names go through one shared `sanitizeName`, and output paths are checked with `assertInside` so a title cannot write outside the download folder.
+- The `.auth` folder is created with mode 0700, and `storage_state.json` and `cookies.txt` with mode 0600 (not applied on Windows).
+- Every remote-derived string in the generated index and lesson pages is HTML-escaped, and links are limited to http(s), mailto or relative paths.
+- Generated pages carry a Content-Security-Policy that disables scripts, so scripts inside saved lesson HTML do not run.
+- Rich-text rendering escapes image `src` and `alt`, clamps heading levels and list start numbers, and filters link targets.
+- Images are only localised from public http(s) hosts; localhost, private, link-local and IPv6-literal addresses are skipped.

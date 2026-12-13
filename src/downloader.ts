@@ -9,6 +9,8 @@ import { pipeline } from 'stream/promises';
 import type { IncomingMessage } from 'http';
 import { createConsoleLogger, type Logger } from './logger.js';
 import { COOKIES_TXT_PATH } from './auth.js';
+import { createHash } from 'node:crypto';
+import { isPublicHttpUrl } from './html.js';
 
 const YTDlpWrap = (YTDlpWrapPkg as any).default || YTDlpWrapPkg;
 
@@ -147,6 +149,21 @@ async function fetchLatestVersion(): Promise<string> {
 const ASSET_NAME = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
 const MAX_REDIRECTS = 5;
 
+/** Finds "<hex>  <name>" for the given file in a SHA2-256SUMS listing. */
+function parseChecksum(sums: string, fileName: string): string | null {
+    for (const line of sums.split(/\r?\n/)) {
+        const match = /^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/.exec(line);
+        if (match && match[2] === fileName) return match[1]!.toLowerCase();
+    }
+    return null;
+}
+
+async function sha256File(filePath: string): Promise<string> {
+    const hash = createHash('sha256');
+    await pipeline(fs.createReadStream(filePath), hash);
+    return hash.digest('hex');
+}
+
 /**
  * Downloads a URL to a file.
  *
@@ -164,6 +181,12 @@ async function downloadFile(fileUrl: string, filePath: string): Promise<void> {
     let currentUrl = fileUrl;
 
     for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
+        const parsed = new URL(currentUrl);
+        const host = parsed.hostname.toLowerCase();
+        if (parsed.protocol !== 'https:' || !(host === 'github.com' || host.endsWith('.githubusercontent.com'))) {
+            throw new Error(`Refusing to download from ${parsed.protocol}//${parsed.host}`);
+        }
+
         const response = await new Promise<IncomingMessage>((resolve, reject) => {
             const request = https.get(currentUrl, { headers: { 'User-Agent': 'skool-downloader' } }, resolve);
             request.on('error', reject);
@@ -202,12 +225,33 @@ async function downloadFile(fileUrl: string, filePath: string): Promise<void> {
  * `skool update --rollback`.
  */
 async function installYtDlp(version: string): Promise<string> {
+    if (!/^[0-9A-Za-z._-]+$/.test(version)) {
+        throw new Error(`Unexpected yt-dlp release tag: ${version}`);
+    }
+
     await fs.ensureDir(BIN_DIR);
     await fs.remove(DOWNLOAD_TMP_PATH);
 
     try {
-        const url = `https://github.com/yt-dlp/yt-dlp/releases/download/${version}/${ASSET_NAME}`;
-        await downloadFile(url, DOWNLOAD_TMP_PATH);
+        const baseUrl = `https://github.com/yt-dlp/yt-dlp/releases/download/${version}`;
+        await downloadFile(`${baseUrl}/${ASSET_NAME}`, DOWNLOAD_TMP_PATH);
+
+        // The binary is only run once it matches the checksum that the same
+        // release publishes.
+        const sumsPath = `${DOWNLOAD_TMP_PATH}.sha256`;
+        try {
+            await downloadFile(`${baseUrl}/SHA2-256SUMS`, sumsPath);
+            const sums = await fs.readFile(sumsPath, 'utf8');
+            const expected = parseChecksum(sums, ASSET_NAME);
+            const actual = await sha256File(DOWNLOAD_TMP_PATH);
+            if (!expected || expected !== actual) {
+                await fs.remove(DOWNLOAD_TMP_PATH).catch(() => {});
+                throw new Error(`yt-dlp checksum mismatch for ${ASSET_NAME} ${version}`);
+            }
+        } finally {
+            await fs.remove(sumsPath).catch(() => {});
+        }
+
         if (process.platform !== 'win32') {
             await fs.chmod(DOWNLOAD_TMP_PATH, 0o755);
         }
@@ -525,11 +569,20 @@ export class Downloader {
 
         // The resolved Supercut URL is several KB long, so it goes to yt-dlp
         // through a batch file rather than the command line.
-        let source = [normalizeVideoUrl(url)];
+        const normalized = normalizeVideoUrl(url);
+        if (!/^https?:\/\//i.test(normalized) && !/^wistia:[a-z0-9]{10}$/i.test(normalized)) {
+            throw new Error('Refusing to pass a non-http(s) video URL to yt-dlp');
+        }
+
+        let source: string[] = [];
         let batchFile: string | null = null;
         if (isSupercutShare(url)) {
+            const playlistUrl = await resolveSupercutPlaylist(url);
+            if (!/^https:\/\//i.test(playlistUrl)) {
+                throw new Error('Refusing to pass a non-https Supercut playlist URL to yt-dlp');
+            }
             batchFile = path.join(outputDir, `.${filename}.url.txt`);
-            await fs.writeFile(batchFile, `${await resolveSupercutPlaylist(url)}\n`);
+            await fs.writeFile(batchFile, `${playlistUrl}\n`);
             source = ['-a', batchFile];
         }
 
@@ -540,7 +593,6 @@ export class Downloader {
             ...source,
             ...format,
             '-o', outputPath,
-            '--no-check-certificates',
             '--prefer-free-formats',
             '--add-header', 'Referer:https://www.skool.com/',
             '--add-header', 'User-Agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
@@ -557,6 +609,13 @@ export class Downloader {
 
         if (fs.existsSync(COOKIES_TXT_PATH)) {
             args.push('--cookies', COOKIES_TXT_PATH);
+        }
+
+        // Options end here. The "--" keeps a remote URL such as "--exec=..."
+        // from being parsed as an option. A Supercut batch file has no
+        // positional URL.
+        if (!batchFile) {
+            args.push('--', normalized);
         }
 
         try {
@@ -614,6 +673,10 @@ export class Downloader {
             const url = match[1];
             if (!url) continue;
             if (!url.startsWith('http')) continue;
+            if (!isPublicHttpUrl(url)) {
+                this.logger.warn(`      ⚠️ Skipping image on a non-public or non-http(s) address: ${url}`);
+                continue;
+            }
 
             const filename = `img_${Buffer.from(url).toString('base64').substring(0, 10)}_${path.basename(new URL(url).pathname)}`;
             const outputPath = path.join(assetsDir, filename);

@@ -6,6 +6,8 @@ import { promisify } from 'util';
 import type { Browser, BrowserContext } from 'playwright';
 import type { Logger } from './logger.js';
 import { resolveFfmpegPath } from './downloader.js';
+import { sanitizeName } from './safe-name.js';
+import { escapeHtml, safeHref } from './html.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -112,8 +114,7 @@ function videoId(host: string, url: URL): string | undefined {
 }
 
 export function sanitizeFileName(value: string) {
-    const cleaned = value.replace(/[/\\?%*:|"<>\x00-\x1f]/g, '-').replace(/\s+/g, ' ').trim();
-    return (cleaned || 'untitled').slice(0, 120);
+    return sanitizeName(String(value).replace(/\s+/g, ' '), 120);
 }
 
 /** Google wraps every link in an exported doc as google.com/url?q=<real url>. */
@@ -848,20 +849,16 @@ const KIND_LABELS: Record<LinkKind, string> = {
     web: 'Web link'
 };
 
-function escapeHtml(value: string) {
-    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 /** One `<li>` per link: the original URL plus every local copy. */
 export function renderLinkItems(records: LinkRecord[]): string {
     return records.map(r => {
         const local = r.files
-            .map(f => `<a class="local" href="${f.split(path.sep).map(encodeURIComponent).join('/')}">${escapeHtml(path.basename(f))}</a>`)
+            .map(f => `<a class="local" href="${escapeHtml(f.split(path.sep).map(encodeURIComponent).join('/'))}">${escapeHtml(path.basename(f))}</a>`)
             .join(' ');
         const status = r.status === 'failed' ? ` <em>(not saved: ${escapeHtml(r.error ?? 'unknown error')})</em>` : '';
         const nested = r.nested && r.nested.length > 0
             ? `<ul class="nested">${renderLinkItems(r.nested)}</ul>`
             : '';
-        return `<li><span class="kind">${KIND_LABELS[r.kind]}</span> <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title)}</a> <code>${escapeHtml(r.url)}</code> ${local}${status}${nested}</li>`;
+        return `<li><span class="kind">${KIND_LABELS[r.kind]}</span> <a href="${escapeHtml(safeHref(r.url))}" target="_blank" rel="noopener">${escapeHtml(r.title)}</a> <code>${escapeHtml(r.url)}</code> ${local}${status}${nested}</li>`;
     }).join('');
 }

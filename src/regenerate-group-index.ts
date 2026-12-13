@@ -1,5 +1,6 @@
 import fs from 'fs-extra';
 import path from 'path';
+import { escapeHtml, safeHref, CSP_META } from './html.js';
 
 type CourseManifest = {
     courseName: string;
@@ -174,7 +175,7 @@ async function regenerateGroupIndex(
                 const resolvedImagePath = path.join(coursePath, course.courseImagePath);
                 if (await fs.pathExists(resolvedImagePath)) {
                     const imageSrc = `${course.dirName}/${course.courseImagePath}`;
-                    imageMarkup = `<img src="${imageSrc}" alt="${course.courseName} cover">`;
+                    imageMarkup = `<img src="${escapeHtml(safeHref(imageSrc))}" alt="${escapeHtml(course.courseName)} cover">`;
                 }
             }
 
@@ -183,10 +184,10 @@ async function regenerateGroupIndex(
                 : 'Unknown';
 
             return `
-                <a class="course-card" href="${courseIndexPath}">
+                <a class="course-card" href="${escapeHtml(safeHref(courseIndexPath))}">
                     <div class="course-image">${imageMarkup}</div>
                     <div class="course-body">
-                        <h2>${course.courseName}</h2>
+                        <h2>${escapeHtml(course.courseName)}</h2>
                         <p class="course-meta">Updated ${updatedLabel}</p>
                         <div class="course-stats">
                             <span><strong>${course.modulesCount}</strong> modules</span>
@@ -203,8 +204,9 @@ async function regenerateGroupIndex(
         <html>
         <head>
             <meta charset="UTF-8">
+            ${CSP_META}
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>${groupName} - Courses</title>
+            <title>${escapeHtml(groupName)} - Courses</title>
             <style>
                 :root {
                     --bg: #f8f6f1;
@@ -334,7 +336,7 @@ async function regenerateGroupIndex(
         <body>
             <div class="page">
                 <section class="hero">
-                    <h1 class="hero-title">${groupName}</h1>
+                    <h1 class="hero-title">${escapeHtml(groupName)}</h1>
                     <p class="hero-subtitle">All downloaded courses for this community.</p>
                     <div class="hero-meta">
                         <div class="chip"><strong>${courses.length}</strong> courses</div>
